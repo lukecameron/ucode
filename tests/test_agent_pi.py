@@ -17,6 +17,7 @@ def _base_urls() -> dict[str, str]:
         "claude": f"{WS}/ai-gateway/anthropic",
         "openai": f"{WS}/ai-gateway/codex/v1",
         "gemini": f"{WS}/ai-gateway/gemini/v1beta",
+        "oss": f"{WS}/ai-gateway/mlflow/v1",
     }
 
 
@@ -26,6 +27,7 @@ def _empty() -> dict:
         "claude_models": {},
         "codex_models": [],
         "gemini_models": [],
+        "oss_models": [],
     }
 
 
@@ -39,6 +41,7 @@ def _overlay(model: str, token: str = "tok", **kwargs):
         bundle["claude_models"],
         bundle["codex_models"],
         bundle["gemini_models"],
+        bundle["oss_models"],
     )
 
 
@@ -193,6 +196,10 @@ class TestRenderOverlayModelSelector:
         overlay, _ = _overlay("gemini-2", gemini_models=["gemini-2"])
         assert overlay["model"] == "databricks-gemini/gemini-2"
 
+    def test_prefixes_oss_model(self):
+        overlay, _ = _overlay("databricks-glm-5-2", oss_models=["databricks-glm-5-2"])
+        assert overlay["model"] == "databricks-oss/databricks-glm-5-2"
+
     def test_preserves_already_prefixed_model(self):
         overlay, _ = _overlay(
             "databricks-claude/claude-sonnet",
@@ -205,6 +212,41 @@ class TestRenderOverlayModelSelector:
         # didn't classify it.
         overlay, _ = _overlay("custom/whatever")
         assert overlay["model"] == "custom/whatever"
+
+
+class TestRenderOverlayOssProvider:
+    def test_oss_provider_uses_openai_completions(self):
+        overlay, _ = _overlay("databricks-glm-5-2", oss_models=["databricks-glm-5-2"])
+        provider = overlay["providers"]["databricks-oss"]
+        assert provider["api"] == "openai-completions"
+        assert provider["baseUrl"] == f"{WS}/ai-gateway/mlflow/v1"
+        assert provider["authHeader"] is True
+
+    def test_oss_disables_store_and_strict_mode(self):
+        # The MLflow chat-completions route 400s on `store` and
+        # `tools[].function.strict`; both must be disabled via compat.
+        overlay, _ = _overlay("databricks-glm-5-2", oss_models=["databricks-glm-5-2"])
+        compat = overlay["providers"]["databricks-oss"]["compat"]
+        assert compat["supportsStore"] is False
+        assert compat["supportsStrictMode"] is False
+
+    def test_oss_pins_known_token_limits(self):
+        # GLM's gateway route caps output below the model's native max, so the
+        # entry pins contextWindow/maxTokens from the shared limits table.
+        overlay, _ = _overlay("databricks-glm-5-2", oss_models=["databricks-glm-5-2"])
+        entry = overlay["providers"]["databricks-oss"]["models"][0]
+        assert entry["id"] == "databricks-glm-5-2"
+        assert entry["contextWindow"] == 200_000
+        assert entry["maxTokens"] == 25_000
+
+    def test_oss_model_without_known_limits_omits_caps(self):
+        overlay, _ = _overlay("databricks-mystery-1", oss_models=["databricks-mystery-1"])
+        entry = overlay["providers"]["databricks-oss"]["models"][0]
+        assert entry == {"id": "databricks-mystery-1"}
+
+    def test_managed_keys_include_oss_provider(self):
+        _, keys = _overlay("databricks-glm-5-2", oss_models=["databricks-glm-5-2"])
+        assert ["providers", "databricks-oss"] in keys
 
 
 class TestPiDefaultModel:
@@ -228,10 +270,22 @@ class TestPiDefaultModel:
         state = {"claude_models": {}, "codex_models": [], "gemini_models": ["gemini-2"]}
         assert pi.default_model(state) == "gemini-2"
 
+    def test_falls_back_to_oss(self):
+        state = {
+            "claude_models": {},
+            "codex_models": [],
+            "gemini_models": [],
+            "oss_models": ["databricks-glm-5-2"],
+        }
+        assert pi.default_model(state) == "databricks-glm-5-2"
+
     def test_returns_none_when_empty(self):
         assert pi.default_model({}) is None
         assert (
-            pi.default_model({"claude_models": {}, "codex_models": [], "gemini_models": []}) is None
+            pi.default_model(
+                {"claude_models": {}, "codex_models": [], "gemini_models": [], "oss_models": []}
+            )
+            is None
         )
 
 
