@@ -1050,6 +1050,7 @@ class TestConfigureSharedStateUsePat:
         monkeypatch.setattr(cli_mod, "discover_claude_models", lambda w, t: ({}, None))
         monkeypatch.setattr(cli_mod, "discover_gemini_models", lambda w, t: ([], None))
         monkeypatch.setattr(cli_mod, "discover_codex_models", lambda w, t: ([], None))
+        monkeypatch.setattr(cli_mod, "discover_oss_models", lambda w, t: ([], None))
         monkeypatch.setattr(cli_mod, "build_shared_base_urls", lambda w: {})
         return cli_mod, logins, ensures, saved
 
@@ -1161,6 +1162,44 @@ class TestConfigureSharedStateUsePat:
             "opus": "databricks-claude-opus-4-8",
             "sonnet": "databricks-claude-sonnet-4-6",
         }
+
+    def test_oss_falls_back_to_gateway_when_uc_empty(self, monkeypatch):
+        # No UC model-services: OSS models fall back to the AI Gateway listing.
+        # Previously OSS had no fallback, so GLM/Kimi silently went undiscovered
+        # on workspaces without `system.ai.*` model-services.
+        cli_mod, *_ = self._stub_deps(monkeypatch, pat_token="dapi-pat")
+        monkeypatch.setattr(
+            cli_mod, "discover_model_services", lambda w, t: ({}, [], [], [], "no model services")
+        )
+        monkeypatch.setattr(
+            cli_mod, "discover_oss_models", lambda w, t: (["databricks-glm-5-2"], None)
+        )
+
+        state = cli_mod.configure_shared_state(self.WS, profile="DEFAULT")
+
+        assert state["oss_models"] == ["databricks-glm-5-2"]
+        assert state["opencode_models"]["oss"] == ["databricks-glm-5-2"]
+
+    def test_oss_uc_models_used_without_gateway_fallback(self, monkeypatch):
+        # When model-services returns OSS models, the gateway fallback is not
+        # consulted (mirrors the claude/gemini/codex UC-first behavior).
+        cli_mod, *_ = self._stub_deps(monkeypatch, pat_token="dapi-pat")
+        monkeypatch.setattr(
+            cli_mod,
+            "discover_model_services",
+            lambda w, t: ({}, [], [], ["system.ai.glm-5-2"], None),
+        )
+        fallback_called: list[str] = []
+        monkeypatch.setattr(
+            cli_mod,
+            "discover_oss_models",
+            lambda w, t: fallback_called.append("oss") or ([], None),
+        )
+
+        state = cli_mod.configure_shared_state(self.WS, profile="DEFAULT")
+
+        assert state["oss_models"] == ["system.ai.glm-5-2"]
+        assert fallback_called == []
 
 
 class TestConfigureSkipValidate:

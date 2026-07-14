@@ -1916,6 +1916,32 @@ def discover_codex_models(workspace: str, token: str) -> tuple[list[str], str | 
     return discover_endpoints_with_api_type(workspace, token, "openai/v1/responses")
 
 
+def discover_oss_models(workspace: str, token: str) -> tuple[list[str], str | None]:
+    """Discover OSS chat models (GLM, Kimi, ...) via the AI Gateway v2 listing.
+
+    UC model-services is the primary OSS discovery path, but many workspaces
+    surface foundation models only as serving endpoints, without an
+    auto-provisioned ``system.ai.*`` model-service per model. Those OSS
+    endpoints speak ``mlflow/v1/chat/completions``, so list every
+    chat-completions-capable v2 endpoint and keep the ones whose name matches a
+    known OSS family. Returned names are the bare endpoint ids
+    (e.g. ``databricks-glm-5-2``), which is exactly what the
+    ``/ai-gateway/mlflow/v1`` route expects.
+
+    This mirrors the per-family AI Gateway fallbacks already used for
+    claude/gemini/codex when the UC listing comes back empty.
+    """
+    endpoints, reason = discover_endpoints_with_api_type(
+        workspace, token, "mlflow/v1/chat/completions"
+    )
+    if not endpoints:
+        return [], reason
+    oss = [e for e in endpoints if any(family in e for family in _OSS_MODEL_FAMILIES)]
+    if not oss:
+        return [], "no chat-completions endpoint matched a known OSS model family"
+    return oss, None
+
+
 def fetch_gemini_models(workspace: str, token: str) -> list[str]:
     models, _ = discover_gemini_models(workspace, token)
     return models

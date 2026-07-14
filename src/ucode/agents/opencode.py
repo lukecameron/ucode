@@ -138,8 +138,15 @@ def render_overlay(
         }
         keys.append(["provider", "databricks-google"])
     if oss_models:
+        # `@ai-sdk/openai` defaults to the OpenAI *Responses* API
+        # (POST .../responses), which the gateway fronts with a beta "Supervisor
+        # API" that most workspaces aren't enrolled in (404 "Supervisor API is
+        # not enabled") — and OSS foundation models only expose
+        # `mlflow/v1/chat/completions` anyway. `@ai-sdk/openai-compatible` always
+        # uses the Chat Completions endpoint (POST .../chat/completions), which
+        # is the route the `/ai-gateway/mlflow/v1` base URL expects.
         providers["databricks-oss"] = {
-            "npm": "@ai-sdk/openai",
+            "npm": "@ai-sdk/openai-compatible",
             "options": {
                 "baseURL": opencode_base_urls["oss"],
                 "apiKey": token,

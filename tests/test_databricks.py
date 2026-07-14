@@ -756,6 +756,69 @@ class TestDiscoverGeminiModels:
         assert models == ["databricks-gpt-4-1", "databricks-gpt-5-2-codex"]
 
 
+def _chat_completions_payload(names):
+    """Foundation-models listing where every endpoint exposes the OSS
+    chat-completions dialect (`mlflow/v1/chat/completions`)."""
+    return {
+        "endpoints": [
+            {
+                "name": name,
+                "config": {
+                    "served_entities": [
+                        {
+                            "foundation_model": {
+                                "ai_gateway_v2_supported": True,
+                                "api_types": ["mlflow/v1/chat/completions"],
+                            }
+                        }
+                    ]
+                },
+            }
+            for name in names
+        ]
+    }
+
+
+class TestDiscoverOssModels:
+    def test_keeps_only_oss_family_endpoints(self, monkeypatch):
+        # claude/gemini also expose chat/completions but must not be bucketed
+        # as OSS — only the glm-/kimi- families are OSS chat models.
+        payload = _chat_completions_payload(
+            [
+                "databricks-glm-5-2",
+                "databricks-kimi-k2",
+                "databricks-claude-opus-4-8",
+                "databricks-gemini-2-5-pro",
+            ]
+        )
+        monkeypatch.setattr(db_mod, "_http_get_json", lambda url, token: (payload, None))
+
+        models, reason = db_mod.discover_oss_models(WS, "token")
+
+        assert reason is None
+        assert models == ["databricks-glm-5-2", "databricks-kimi-k2"]
+
+    def test_no_oss_family_reports_reason(self, monkeypatch):
+        payload = _chat_completions_payload(["databricks-claude-opus-4-8"])
+        monkeypatch.setattr(db_mod, "_http_get_json", lambda url, token: (payload, None))
+
+        models, reason = db_mod.discover_oss_models(WS, "token")
+
+        assert models == []
+        assert reason is not None
+        assert "OSS" in reason
+
+    def test_http_failure_propagates_reason(self, monkeypatch):
+        monkeypatch.setattr(
+            db_mod, "_http_get_json", lambda url, token: (None, "HTTP 500 Server Error")
+        )
+
+        models, reason = db_mod.discover_oss_models(WS, "token")
+
+        assert models == []
+        assert reason == "HTTP 500 Server Error"
+
+
 class TestResolvePatToken:
     def test_reads_pat_profile_token_from_cfg(self, monkeypatch, tmp_path):
         cfg = tmp_path / "databrickscfg"

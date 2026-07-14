@@ -56,12 +56,16 @@ class TestRenderOverlay:
         )
         assert "databricks-oss" in overlay["provider"]
 
-    def test_oss_provider_uses_ai_sdk_openai_package(self):
+    def test_oss_provider_uses_openai_compatible_package(self):
+        # OSS models speak Chat Completions on the mlflow gateway route;
+        # @ai-sdk/openai would default to the Responses API (gated behind the
+        # beta Supervisor API), so the OSS provider must use the
+        # openai-compatible package, which always calls /chat/completions.
         models = {"oss": ["system.ai.kimi-k2-7-code"]}
         overlay, _ = opencode.render_overlay(
             "system.ai.kimi-k2-7-code", "tok", _base_urls(), models
         )
-        assert overlay["provider"]["databricks-oss"]["npm"] == "@ai-sdk/openai"
+        assert overlay["provider"]["databricks-oss"]["npm"] == "@ai-sdk/openai-compatible"
 
     def test_both_providers_when_both_present(self):
         models = {"anthropic": ["claude-sonnet"], "gemini": ["gemini-2"]}
